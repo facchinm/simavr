@@ -19,7 +19,9 @@
 	along with simavr.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <stdio.h>
 #include "sim_avr.h"
+#include "sim_interrupts.h"
 #include "sim_core_declare.h"
 #include "avr_uart.h"
 #include "avr_tcb.h"
@@ -223,10 +225,47 @@ static const struct mcu_t mcu_mega4809 = {
 	TCB_DECLARE(3, 'B', 5, 'C', 1),
 };
 
+/*
+ * CPUINT: the level 0/1 execution flags and the level 1 vector are kept in
+ * the interrupt table, sim_interrupts.c applies them (isa_xt). Round robin
+ * and the compact vector table are not simulated.
+ */
+static uint8_t
+cpuint_read(struct avr_t * avr, avr_io_addr_t addr, void * param)
+{
+	return avr->data[addr] = avr->interrupts.xt_status;
+}
+
+static void
+cpuint_write(struct avr_t * avr, avr_io_addr_t addr, uint8_t v, void * param)
+{
+	switch (addr) {
+		case CPUINT_LVL1VEC:
+			avr->interrupts.xt_lvl1vec = v;
+			// a blocked pending vector may be allowed now
+			if (avr->sreg[S_I] && avr->interrupt_state == 0 &&
+					avr_has_pending_interrupts(avr))
+				avr->interrupt_state = 1;
+			break;
+		case CPUINT_CTRLA:
+			if (v & (CPUINT_CVT_bm | CPUINT_LVL0RR_bm | CPUINT_IVSEL_bm))
+				AVR_LOG(avr, LOG_WARNING, "CPUINT: CTRLA %02x is not simulated\n", v);
+			break;
+		case CPUINT_STATUS:
+			return;	// NMIEX/LVLnEX are cleared by RETI only
+	}
+	avr->data[addr] = v;
+}
+
 static void
 m4809_init(struct avr_t * avr)
 {
 	struct mcu_t * mcu = (struct mcu_t*)avr;
+
+	avr_register_io_read(avr, CPUINT_STATUS, cpuint_read, NULL);
+	avr_register_io_write(avr, CPUINT_STATUS, cpuint_write, NULL);
+	avr_register_io_write(avr, CPUINT_LVL1VEC, cpuint_write, NULL);
+	avr_register_io_write(avr, CPUINT_CTRLA, cpuint_write, NULL);
 
 	avr_port_init(avr, &mcu->porta);
 	avr_port_init(avr, &mcu->portb);

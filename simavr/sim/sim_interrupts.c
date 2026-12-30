@@ -50,6 +50,7 @@ avr_interrupt_reset(
 	avr_int_table_p table = &avr->interrupts;
 
 	table->running_ptr = 0;
+	table->xt_status = table->xt_lvl1vec = 0;
 	avr_int_pending_reset(&table->pending);
 	avr->interrupt_state = 0;
 	for (int i = 0; i < table->vector_count; i++)
@@ -215,6 +216,16 @@ avr_interrupt_reti(
 		avr_int_vector_t * vector = table->running[--table->running_ptr];
 		avr_raise_irq(vector->irq + AVR_INT_IRQ_RUNNING, 0);
 	}
+	if (avr->isa_xt) {
+		// RETI leaves I alone and ends the highest level being executed
+		if (table->xt_status & AVR_INT_XT_LVL1EX)
+			table->xt_status &= ~AVR_INT_XT_LVL1EX;
+		else
+			table->xt_status &= ~AVR_INT_XT_LVL0EX;
+		// one more instruction runs before the next interrupt
+		if (avr->sreg[S_I])
+			avr->interrupt_state = -1;
+	}
 	avr_raise_irq(table->irq + AVR_INT_IRQ_RUNNING,
 			table->running_ptr > 0 ?
 					table->running[table->running_ptr-1]->vector : 0);
@@ -247,13 +258,30 @@ another:
 	cnt = avr_int_pending_get_read_size(&table->pending);
 	// locate the highest priority one
 	min = 0xff;
-	mini = 0;
+	mini = -1;
 	for (int ii = 0; ii < cnt; ii++) {
 		avr_int_vector_t * v = avr_int_pending_read_at(&table->pending, ii);
-		if (v->vector < min) {
-			min = v->vector;
+		int prio = v->vector;
+		if (avr->isa_xt) {
+			int lvl1 = table->xt_lvl1vec && v->vector == table->xt_lvl1vec;
+			// a disabled or cleared vector is dropped below, whatever the level
+			int alive = v->pending && avr_regbit_get(avr, v->enable);
+			if (alive && (table->xt_status & AVR_INT_XT_LVL1EX))
+				continue;
+			if (alive && (table->xt_status & AVR_INT_XT_LVL0EX) && !lvl1)
+				continue;
+			if (lvl1)
+				prio = -1;
+		}
+		if (prio < min) {
+			min = prio;
 			mini = ii;
 		}
+	}
+	if (mini < 0) {	// AVRxt: all blocked by the level being executed
+		if (!cnt)
+			avr->interrupt_state = 0;
+		return;
 	}
 	avr_int_vector_t * vector = avr_int_pending_read_at(&table->pending, mini);
 
@@ -291,7 +319,12 @@ another:
 		if (vector->trace)
 			printf("IRQ%d calling\n", vector->vector);
 		_avr_push_addr(avr, avr->pc);
-		avr_sreg_set(avr, S_I, 0);
+		if (avr->isa_xt)
+			table->xt_status |= (table->xt_lvl1vec &&
+					vector->vector == table->xt_lvl1vec) ?
+						AVR_INT_XT_LVL1EX : AVR_INT_XT_LVL0EX;
+		else
+			avr_sreg_set(avr, S_I, 0);
 		avr->pc = vector->vector * avr->vector_size;
 		if (avr_regbit_get(avr, avr->ivsel))
 			avr->pc += avr->boot_start;

@@ -63,9 +63,19 @@ typedef struct  avr_int_table_t {
 	avr_int_pending_t pending;
 	uint8_t			running_ptr;
 	avr_int_vector_t *running[64]; // stack of nested interrupts
+	/*
+	 * AVRxt (CPUINT): the I flag is not cleared when entering an interrupt,
+	 * the level being executed blocks the other ones instead. A level 1
+	 * vector (LVL1VEC) can interrupt level 0 ones.
+	 */
+	uint8_t			xt_status;	// CPUINT.STATUS: AVR_INT_XT_LVL0EX/LVL1EX
+	uint8_t			xt_lvl1vec;	// CPUINT.LVL1VEC, 0 for none
 	// global status for pending + running in interrupt context
 	avr_irq_t		irq[AVR_INT_IRQ_COUNT];
 } avr_int_table_t, *avr_int_table_p;
+
+#define AVR_INT_XT_LVL0EX	0x01
+#define AVR_INT_XT_LVL1EX	0x02
 
 /*
  * Interrupt Helper Functions

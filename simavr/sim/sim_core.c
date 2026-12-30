@@ -1169,7 +1169,8 @@ run_one_again:
 					TRACE_JUMP();
 				}	break;
 				case 0x9518: 	// RETI -- Return from Interrupt -- 1001 0101 0001 1000
-					avr_sreg_set(avr, S_I, 1);
+					if (!avr->isa_xt)	// AVRxt: CPUINT levels instead
+						avr_sreg_set(avr, S_I, 1);
 					avr_interrupt_reti(avr);
 					FALLTHROUGH
 				case 0x9508: {	// RET -- Return -- 1001 0101 0000 1000
