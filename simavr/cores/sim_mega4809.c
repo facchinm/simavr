@@ -52,7 +52,7 @@ struct mcu_t {
 #define PORT_DECLARE(_l, _n) \
 	.port ## _l = { \
 		.vport = { \
-			.name = (#_n)[0] - 'a' + 'A', \
+			.name = (#_n)[0], \
 			.r_ddr = VPORT ## _n ## _DIR, \
 			.r_port = VPORT ## _n ## _OUT, \
 			.r_pin = VPORT ## _n ## _IN, \
