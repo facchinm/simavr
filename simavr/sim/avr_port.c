@@ -167,3 +167,11 @@ avr_port_init(avr_t * avr, avr_port_t * p)
 	for (int i = 0; i < 8; i++)
 		avr_irq_register_notify(p->vport.io.irq + i, port_pin_notify, p);
 }
+
+void
+avr_port_drive_pin(avr_t * avr, char port, uint8_t pin, uint8_t level)
+{
+	avr_irq_t * irq = avr_io_getirq(avr, AVR_IOCTL_IOPORT_GETIRQ(port), pin);
+	if (irq)
+		avr_raise_irq(irq, AVR_IOPORT_OUTPUT | (level ? 1 : 0));
+}

@@ -24,6 +24,11 @@
 #include "avr_uart.h"
 #include "avr_tcb.h"
 #include "avr_port.h"
+#include "avr_tca.h"
+#include "avr_adc_xt.h"
+#include "avr_spi_xt.h"
+#include "avr_twi_xt.h"
+#include "avr_nvmctrl.h"
 
 /*
  * On the AVRxt the register file is not in the data space: data address 0
@@ -46,7 +51,12 @@ struct mcu_t {
 	avr_t core;
 	avr_port_t		porta, portb, portc, portd, porte, portf;
 	avr_uart_t		uart0, uart1, uart2, uart3;
+	avr_tca_t		tca0;
 	avr_tcb_t		tcb0, tcb1, tcb2, tcb3;
+	avr_adc_xt_t	adc0;
+	avr_spi_xt_t	spi0;
+	avr_twi_xt_t	twi0;
+	avr_nvmctrl_t	nvmctrl;
 };
 
 #define PORT_DECLARE(_l, _n) \
@@ -103,11 +113,15 @@ struct mcu_t {
 		}, \
 	}
 
-#define TCB_DECLARE(_n) \
+#define TCB_DECLARE(_n, _port, _pin, _altport, _altpin) \
 	.tcb ## _n = { \
 		.name = '0' + _n, \
 		.r_base = TCB ## _n ## _CTRLA, \
 		.r_tca_ctrla = TCA0_SINGLE_CTRLA, \
+		.wo_port = _port, .wo_pin = _pin, \
+		.wo_alt_port = _altport, .wo_alt_pin = _altpin, \
+		.r_portmux = PORTMUX_TCBROUTEA, \
+		.portmux_bit = _n, \
 		.capt = { \
 			.enable = AVR_IO_REGBIT(TCB ## _n ## _INTCTRL, TCB_CAPT_bp), \
 			.raised = AVR_IO_REGBIT(TCB ## _n ## _INTFLAGS, TCB_CAPT_bp), \
@@ -115,6 +129,13 @@ struct mcu_t {
 			.raise_sticky = 1, \
 		}, \
 	}
+
+#define TCA_CMP_DECLARE(_n) \
+		{ \
+			.enable = AVR_IO_REGBIT(TCA0_SINGLE_INTCTRL, TCA_SINGLE_CMP ## _n ## _bp), \
+			.vector = TCA0_CMP ## _n ## _vect, \
+			.raise_sticky = 1, \
+		}
 
 static void m4809_init(struct avr_t * avr);
 static void m4809_reset(struct avr_t * avr);
@@ -142,14 +163,64 @@ static const struct mcu_t mcu_mega4809 = {
 	PORT_DECLARE(d, D),
 	PORT_DECLARE(e, E),
 	PORT_DECLARE(f, F),
+	.tca0 = {
+		.name = '0',
+		.r_base = TCA0_SINGLE_CTRLA,
+		.r_portmux = PORTMUX_TCAROUTEA,
+		.ovf = {
+			.enable = AVR_IO_REGBIT(TCA0_SINGLE_INTCTRL, TCA_SINGLE_OVF_bp),
+			.vector = TCA0_OVF_vect,
+			.raise_sticky = 1,
+		},
+		.cmp = { TCA_CMP_DECLARE(0), TCA_CMP_DECLARE(1), TCA_CMP_DECLARE(2) },
+	},
+	.adc0 = {
+		.r_base = ADC0_CTRLA,
+		.r_vref = VREF_CTRLA,
+		.resrdy = {
+			.enable = AVR_IO_REGBIT(ADC0_INTCTRL, ADC_RESRDY_bp),
+			.vector = ADC0_RESRDY_vect,
+			.raise_sticky = 1,
+		},
+	},
+	.spi0 = {
+		.name = 0,		// AVR_IOCTL_SPI_GETIRQ(0), like the classic parts
+		.r_base = SPI0_CTRLA,
+		.spi = {
+			.enable = AVR_IO_REGBIT(SPI0_INTCTRL, SPI_IE_bp),
+			.raised = AVR_IO_REGBIT(SPI0_INTFLAGS, SPI_IF_bp),
+			.vector = SPI0_INT_vect,
+			.raise_sticky = 1,
+		},
+	},
+	.nvmctrl = {
+		.r_base = NVMCTRL_CTRLA,
+		.eeprom_start = EEPROM_START,
+		.eeprom_size = EEPROM_SIZE,
+		.page_size = EEPROM_PAGE_SIZE,
+		.eeready = {
+			.enable = AVR_IO_REGBIT(NVMCTRL_INTCTRL, NVMCTRL_EEREADY_bp),
+			.vector = NVMCTRL_EE_vect,
+			.raise_sticky = 1,
+		},
+	},
+	.twi0 = {
+		.name = 0,		// AVR_IOCTL_TWI_GETIRQ(0), like the classic parts
+		.r_base = TWI0_CTRLA,
+		.twim = {
+			.enable = AVR_IO_REGBITS(TWI0_MCTRLA, TWI_WIEN_bp, 0x3),	// WIEN, RIEN
+			.vector = TWI0_TWIM_vect,
+			.raise_sticky = 1,
+		},
+	},
 	UART_DECLARE(0),
 	UART_DECLARE(1),
 	UART_DECLARE(2),
 	UART_DECLARE(3),
-	TCB_DECLARE(0),
-	TCB_DECLARE(1),
-	TCB_DECLARE(2),
-	TCB_DECLARE(3),
+	TCB_DECLARE(0, 'A', 2, 'F', 4),
+	TCB_DECLARE(1, 'A', 3, 'F', 5),
+	TCB_DECLARE(2, 'C', 0, 'B', 4),
+	TCB_DECLARE(3, 'B', 5, 'C', 1),
 };
 
 static void
@@ -167,10 +238,15 @@ m4809_init(struct avr_t * avr)
 	avr_uart_init(avr, &mcu->uart1);
 	avr_uart_init(avr, &mcu->uart2);
 	avr_uart_init(avr, &mcu->uart3);
+	avr_tca_init(avr, &mcu->tca0);	// before the TCBs, they use its clock
 	avr_tcb_init(avr, &mcu->tcb0);
 	avr_tcb_init(avr, &mcu->tcb1);
 	avr_tcb_init(avr, &mcu->tcb2);
 	avr_tcb_init(avr, &mcu->tcb3);
+	avr_adc_xt_init(avr, &mcu->adc0);
+	avr_spi_xt_init(avr, &mcu->spi0);
+	avr_twi_xt_init(avr, &mcu->twi0);
+	avr_nvmctrl_init(avr, &mcu->nvmctrl);
 }
 
 static void

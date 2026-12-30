@@ -43,6 +43,13 @@ typedef struct avr_port_t {
 
 void avr_port_init(avr_t * avr, avr_port_t * p);
 
+/*
+ * For the peripherals that take over a pin (timer waveform outputs):
+ * set the output level of pin 'pin' of port 'port' ('A'...). Like the
+ * timers of the classic AVRs, the level goes to the OUT register.
+ */
+void avr_port_drive_pin(avr_t * avr, char port, uint8_t pin, uint8_t level);
+
 #ifdef __cplusplus
 };
 #endif

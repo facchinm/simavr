@@ -29,9 +29,11 @@ extern "C" {
 #include "sim_avr.h"
 
 /*
- * Only the periodic interrupt and 8 bit PWM modes count (the PWM output
- * itself is not driven); the other modes keep their registers but do not run. CLKSEL CLKTCA follows the prescaler
- * of TCA0 (r_tca_ctrla).
+ * Only the periodic interrupt and 8 bit PWM modes count; the other modes
+ * keep their registers but do not run. CLKSEL CLKTCA follows the prescaler
+ * of TCA0 (r_tca_ctrla). In 8 bit PWM mode with CCMPEN set the waveform
+ * goes to the WO pin, or to the alternate pin when 'portmux_bit' is set
+ * in r_portmux (PORTMUX.TCBROUTEA).
  */
 typedef struct avr_tcb_t {
 	avr_io_t		io;
@@ -39,13 +41,24 @@ typedef struct avr_tcb_t {
 	avr_io_addr_t	r_base;		// CTRLA
 	avr_io_addr_t	r_tca_ctrla;	// TCA0.CTRLA, for CLKSEL CLKTCA
 	avr_int_vector_t capt;
+	char			wo_port, wo_alt_port;	// 'A'..., 0 for none
+	uint8_t			wo_pin, wo_alt_pin;
+	avr_io_addr_t	r_portmux;
+	uint8_t			portmux_bit;
 
 	// runtime
 	uint16_t		cnt;		// counter value at 'start'
 	avr_cycle_count_t start;	// cycle 'cnt' was valid at
 	uint32_t		div;		// cycles per count, 0 when stopped
 	uint8_t			temp;
+	uint8_t			wo;			// waveform output level
 } avr_tcb_t;
+
+enum {
+	TCB_IRQ_WO = 0,		// waveform output
+	TCB_IRQ_COUNT
+};
+#define AVR_IOCTL_TCB_GETIRQ(_name) AVR_IOCTL_DEF('t','c','b',(_name))
 
 void avr_tcb_init(avr_t * avr, avr_tcb_t * p);
 
