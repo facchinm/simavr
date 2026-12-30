@@ -218,6 +218,19 @@ typedef struct avr_t {
 	avr_io_addr_t		rampz;	// optional, only for ELPM/SPM on >64Kb cores
 	avr_io_addr_t		eind;	// optional, only for EIJMP/EICALL on >64Kb cores
 	uint8_t				address_size;	// 2, or 3 for cores >128KB in flash
+	/*
+	 * AVRxt cores (megaAVR 0, tinyAVR 0/1/2, AVR Dx) do not map r0..r31 in
+	 * the data space: data address 0 is the first I/O register. simavr still
+	 * keeps the registers in data[0..31], so data address a is stored in
+	 * data[a + data_offset]: data_offset is 32 on those cores, 0 otherwise.
+	 * The I/O registers keep their usual simavr addresses (I/O address + 32),
+	 * and ioend/ramend stay data addresses, as in the datasheet.
+	 */
+	uint8_t				data_offset;
+	// AVRxt: data address the flash is visible at (LD/LDS), 0 if none
+	uint16_t			mapped_flash;
+	// set by AVRxt cores: instruction timings of the AVRxt core
+	uint8_t				isa_xt;
 	struct {
 		avr_regbit_t		porf;
 		avr_regbit_t		extrf;
@@ -332,9 +345,10 @@ typedef struct avr_t {
 	 * "beginning of useful sram" on a core, so there is no way to deduce
 	 * what is the maximum IO register for a core, and thus, we can't
 	 * allocate this table dynamically.
-	 * If you wanted to emulate the BIG AVRs, and XMegas, this would need
-	 * work.
+	 * The table is allocated by avr_init(), with io_count entries: enough for
+	 * every address up to ioend.
 	 */
+	uint16_t		io_count;
 	struct {
 		struct avr_irq_t * irq;	// optional, used only if asked for with avr_iomem_getirq()
 		struct {
@@ -345,7 +359,7 @@ typedef struct avr_t {
 			void * param;
 			avr_io_write_t c;
 		} w;
-	} io[MAX_IOs];
+	} *io;
 
 	/*
 	 * This block allows sharing of the IO write/read on addresses between

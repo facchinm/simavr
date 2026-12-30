@@ -138,13 +138,17 @@ avr_init(
 	memset(avr->flash, 0xff, avr->flashend + 1);
 	*((uint16_t*)&avr->flash[avr->flashend + 1]) = AVR_OVERFLOW_OPCODE;
 	avr->codeend = avr->flashend;
-	avr->data = malloc(avr->ramend + 1);
-	memset(avr->data, 0, avr->ramend + 1);
+	avr->data = malloc(avr->ramend + 1 + avr->data_offset);
+	memset(avr->data, 0, avr->ramend + 1 + avr->data_offset);
+	avr->io_count = avr->ioend + 1 + avr->data_offset - 32;
+	if (avr->io_count < MAX_IOs)
+		avr->io_count = MAX_IOs;
+	avr->io = calloc(avr->io_count, sizeof(*avr->io));
 #ifdef CONFIG_SIMAVR_TRACE
 	avr->trace_data = calloc(1, sizeof(struct avr_trace_data_t));
-        avr->trace_data->data_names_size = avr->ioend + 1;
+        avr->trace_data->data_names_size = avr->ioend + 1 + avr->data_offset;
 #endif
-	avr->data_names = calloc(avr->ioend + 1, sizeof (char *));
+	avr->data_names = calloc(avr->ioend + 1 + avr->data_offset, sizeof (char *));
 	/* put "something" in the serial number */
 #ifdef _WIN32
 	uint32_t r = getpid() + (uint32_t) rand();
@@ -204,6 +208,8 @@ avr_terminate(
 
 	if (avr->flash) free(avr->flash);
 	if (avr->data) free(avr->data);
+	if (avr->io) free(avr->io);
+	avr->io = NULL;
 	if (avr->io_console_buffer.buf) {
 		avr->io_console_buffer.len = 0;
 		avr->io_console_buffer.size = 0;
@@ -248,7 +254,7 @@ avr_reset(
 	wdrf = avr_regbit_get(avr, avr->reset_flags.wdrf);
 
 	avr->state = cpu_Running;
-	for(int i = 0x20; i <= avr->ioend; i++)
+	for(int i = 0x20; i <= avr->ioend + avr->data_offset; i++)
 		avr->data[i] = 0;
 	_avr_sp_set(avr, avr->ramend);
 	avr_update_reset_vector(avr);

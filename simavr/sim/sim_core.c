@@ -194,7 +194,7 @@ _avr_flash_read16le(
 
 static inline void _call_register_irqs(avr_t * avr, uint16_t addr)
 {
-	if (addr >= 32 && addr < MAX_IOs + 32) {
+	if (addr >= 32 && addr < avr->io_count + 32) {
 		avr_io_addr_t io = AVR_DATA_TO_IO(addr);
 
 		if (avr->io[io].irq) {
@@ -230,9 +230,9 @@ void _call_sram_irqs(avr_t *avr, uint16_t addr) {
 
 void avr_core_watch_write(avr_t *avr, uint16_t addr, uint8_t v)
 {
-	if (addr > avr->ramend) {
-		uint16_t ramstart = avr->ioend + 1;
-		uint16_t ramsize = avr->ramend - ramstart + 1;
+	if (addr > avr->ramend + avr->data_offset) {
+		uint16_t ramstart = avr->ioend + 1 + avr->data_offset;
+		uint16_t ramsize = avr->ramend - avr->ioend;
 		uint16_t wrapped_addr = ramstart + ((addr - ramstart) % ramsize);
 		AVR_LOG(avr, LOG_WARNING,
 				"CORE: *** Wrapping write address "
@@ -265,9 +265,9 @@ void avr_core_watch_write(avr_t *avr, uint16_t addr, uint8_t v)
 
 uint8_t avr_core_watch_read(avr_t *avr, uint16_t addr)
 {
-	if (addr > avr->ramend) {
-		uint16_t ramstart = avr->ioend + 1;
-		uint16_t ramsize = avr->ramend - ramstart + 1;
+	if (addr > avr->ramend + avr->data_offset) {
+		uint16_t ramstart = avr->ioend + 1 + avr->data_offset;
+		uint16_t ramsize = avr->ramend - avr->ioend;
 		uint16_t wrapped_addr = ramstart + ((addr - ramstart) % ramsize);
 		AVR_LOG(avr, LOG_WARNING,
 				"CORE: *** Wrapping read address "
@@ -354,10 +354,10 @@ inline void _avr_sp_set(avr_t * avr, uint16_t sp)
 /*
  * Set any address to a value; split between registers and SRAM
  */
-static inline void _avr_set_ram(avr_t * avr, uint16_t addr, uint8_t v)
+static inline void _avr_set_mem(avr_t * avr, uint16_t addr, uint8_t v)
 {
-	if (addr <= avr->ioend) {
-		if (addr < MAX_IOs + 32) {
+	if (addr <= avr->ioend + avr->data_offset) {
+		if (addr < avr->io_count + 32) {
 			_avr_set_r(avr, addr, v);
 			return;
 		} else {
@@ -370,9 +370,26 @@ static inline void _avr_set_ram(avr_t * avr, uint16_t addr, uint8_t v)
 }
 
 /*
+ * Data space write: on AVRxt, data addresses are moved past the registers
+ */
+static inline void _avr_set_ram(avr_t * avr, uint16_t addr, uint8_t v)
+{
+	if (avr->data_offset) {	// AVRxt, see avr_t
+		if (avr->mapped_flash && addr >= avr->mapped_flash) {
+			AVR_LOG(avr, LOG_WARNING,
+					"CORE: *** %04x: Write to mapped flash %04x ignored\n",
+					avr->pc, addr);
+			return;
+		}
+		addr += avr->data_offset;
+	}
+	_avr_set_mem(avr, addr, v);
+}
+
+/*
  * Get a value from SRAM.
  */
-static inline uint8_t _avr_get_ram(avr_t * avr, uint16_t addr)
+static inline uint8_t _avr_get_mem(avr_t * avr, uint16_t addr)
 {
 	if (addr == R_SREG) {
 		/*
@@ -381,7 +398,7 @@ static inline uint8_t _avr_get_ram(avr_t * avr, uint16_t addr)
 		 */
 		READ_SREG_INTO(avr, avr->data[R_SREG]);
 
-	} else if (addr >= 32 && addr < MAX_IOs + 32) {
+	} else if (addr >= 32 && addr < avr->io_count + 32) {
 		avr_io_addr_t io = AVR_DATA_TO_IO(addr);
 
 		if (avr->io[io].r.c)
@@ -396,6 +413,21 @@ static inline uint8_t _avr_get_ram(avr_t * avr, uint16_t addr)
 #endif
 	}
 	return avr_core_watch_read(avr, addr);
+}
+
+/*
+ * Data space read, see _avr_set_ram
+ */
+static inline uint8_t _avr_get_ram(avr_t * avr, uint16_t addr)
+{
+	if (avr->data_offset) {	// AVRxt, see avr_t
+		if (avr->mapped_flash && addr >= avr->mapped_flash) {
+			avr_flashaddr_t f = addr - avr->mapped_flash;
+			return f <= avr->flashend ? avr->flash[f] : 0xff;
+		}
+		addr += avr->data_offset;
+	}
+	return _avr_get_mem(avr, addr);
 }
 
 /*
@@ -1470,16 +1502,16 @@ run_one_again:
 										uint8_t res;
 
 										io += 32;
-										res = _avr_get_ram(avr, io) & ~(1 << bit);
+										res = _avr_get_mem(avr, io) & ~(1 << bit);
 										STATE("cbi %s[%04x], 0x%02x = %02x\n", AVR_REGNAME(io), avr->data[io], 1 << bit, res);
-										_avr_set_ram(avr, io, res);
+										_avr_set_mem(avr, io, res);
 									}
 									}
 									cycle++;
 									break;
 								case 0x9900: {	// SBIC -- Skip if Bit in I/O Register is Cleared -- 1001 1001 AAAA Abbb
 									get_io5_b3mask(opcode);
-									uint8_t res = _avr_get_ram(avr, io) & mask;
+									uint8_t res = _avr_get_mem(avr, io) & mask;
 									STATE("sbic %s[%04x], 0x%02x\t; Will%s branch\n", AVR_REGNAME(io), avr->data[io], mask, !res?"":" not");
 									if (!res) {
 										if (_avr_is_instruction_32_bits(avr, new_pc)) {
@@ -1498,16 +1530,16 @@ run_one_again:
 										uint8_t res;
 
 										io += 32;
-										res = _avr_get_ram(avr, io) | (1 << bit);
+										res = _avr_get_mem(avr, io) | (1 << bit);
 										STATE("sbi %s[%04x], 0x%02x = %02x\n", AVR_REGNAME(io), avr->data[io], 1 << bit, res);
-										_avr_set_ram(avr, io, res);
+										_avr_set_mem(avr, io, res);
 									}
 									}
 									cycle++;
 									break;
 								case 0x9b00: {	// SBIS -- Skip if Bit in I/O Register is Set -- 1001 1011 AAAA Abbb
 									get_io5_b3mask(opcode);
-									uint8_t res = _avr_get_ram(avr, io) & mask;
+									uint8_t res = _avr_get_mem(avr, io) & mask;
 									STATE("sbis %s[%04x], 0x%02x\t; Will%s branch\n", AVR_REGNAME(io), avr->data[io], mask, res?"":" not");
 									if (res) {
 										if (_avr_is_instruction_32_bits(avr, new_pc)) {
@@ -1545,12 +1577,12 @@ run_one_again:
 				case 0xb800: {	// OUT A,Rr -- 1011 1AAd dddd AAAA
 					get_d5_a6(opcode);
 					STATE("out %s, %s[%02x]\n", AVR_REGNAME(A), AVR_REGNAME(d), avr->data[d]);
-					_avr_set_ram(avr, A, avr->data[d]);
+					_avr_set_mem(avr, A, avr->data[d]);
 				}	break;
 				case 0xb000: {	// IN Rd,A -- 1011 0AAd dddd AAAA
 					get_d5_a6(opcode);
 					STATE("in %s, %s[%02x]\n", AVR_REGNAME(d), AVR_REGNAME(A), avr->data[A]);
-					_avr_set_r(avr, d, _avr_get_ram(avr, A));
+					_avr_set_r(avr, d, _avr_get_mem(avr, A));
 				}	break;
 				default: _avr_invalid_opcode(avr); new_pc = avr->pc;
 			}

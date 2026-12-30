@@ -39,10 +39,10 @@ typedef uint16_t	avr_io_addr_t;
  * gcc is happy passing these as register value, so you don't need to
  * use a pointer when passing them along to functions.
  *
- * 9 bits ought to be enough, as it's the maximum I've seen (atmega2560)
+ * 13 bits: the AVR-0/1 peripherals go up to 0x14ff, +32 (data_offset)
  */
 typedef struct avr_regbit_t {
-	uint32_t reg : 9, bit : 3, mask : 8;
+	uint32_t reg : 13, bit : 3, mask : 8;
 } avr_regbit_t;
 
 // printf() conversion specifier for avr_cycle_count_t
