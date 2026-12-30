@@ -95,6 +95,7 @@ typedef struct avr_uart_t {
 	avr_regbit_t	disabled;	// bit in the PRR
 	
 	avr_io_addr_t r_udr;
+	avr_io_addr_t r_udr_tx;	// optional: TX data register, if not r_udr (AVR-0 TXDATAL)
 	avr_io_addr_t r_ucsra;
 	avr_io_addr_t r_ucsrb;
 	avr_io_addr_t r_ucsrc;
@@ -114,6 +115,7 @@ typedef struct avr_uart_t {
 
 	avr_regbit_t	ubrrl;
 	avr_regbit_t	ubrrh;
+	uint8_t		baud_frac;	// AVR-0 style BAUD: 1/64 of a bit clock, no +1
 
 	avr_int_vector_t rxc;
 	avr_int_vector_t txc;

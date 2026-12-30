@@ -214,7 +214,9 @@ avr_uart_baud_write(
 	int db = databits[avr_regbit_get(avr, p->ucsz) | (avr_regbit_get(avr, p->ucsz2) << 2)];
 	int sb = 1 + avr_regbit_get(avr, p->usbs);
 	int word_size = 1 /* start */ + db /* data bits */ + 1 /* parity */ + sb /* stops */;
-	int cycles_per_bit = (val+1)*8;
+	int cycles_per_bit = p->baud_frac ? (val + 4) / 8 : (val+1)*8;
+	if (cycles_per_bit < 1)
+		cycles_per_bit = 1;
 	if (!avr_regbit_get(avr, p->u2x))
 		cycles_per_bit *= 2;
 	double baud = ((double)avr->frequency) / cycles_per_bit; // can be less than 1
@@ -511,7 +513,8 @@ avr_uart_init(
 	// Only call callbacks when the value change...
 	p->io.irq[UART_IRQ_OUT_XOFF].flags |= IRQ_FLAG_FILTERED;
 
-	avr_register_io_write(avr, p->r_udr, avr_uart_udr_write, p);
+	avr_register_io_write(avr, p->r_udr_tx ? p->r_udr_tx : p->r_udr,
+			avr_uart_udr_write, p);
 	avr_register_io_read(avr, p->r_udr, avr_uart_read, p);
 
 	// status bits
@@ -529,6 +532,9 @@ avr_uart_init(
 		avr_register_io_write(avr, p->r_ucsra, avr_uart_write, p);
 	if (p->ubrrl.reg)
 		avr_register_io_write(avr, p->ubrrl.reg, avr_uart_baud_write, p);
+	// the 16 bit BAUD register of AVR-0 can be written high byte last
+	if (p->baud_frac && p->ubrrh.reg)
+		avr_register_io_write(avr, p->ubrrh.reg, avr_uart_baud_write, p);
 	avr_register_io_write(avr, p->rxen.reg, avr_uart_write, p);
 }
 
